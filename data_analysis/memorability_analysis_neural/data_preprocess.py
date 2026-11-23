@@ -13,7 +13,23 @@ RCDA_WINDOW = (0.250, 0.450)      # thesis primary window
 # Preprint full window (Utochkin & Vogel), reported as a robustness check
 RCDA_ROBUSTNESS = {"rcda_PO_250_800": (("PO7", "PO8"), (0.250, 0.800))}
 
-FN400_CHANNELS = ["Fz", "F3", "F4"]
+# Secondary time-resolved analysis (exploratory; the primary window above is unchanged).
+# Descriptive time course: 50 ms bins over 0-800 ms (0-250 ms exploratory early period,
+# 250-800 ms r-CDA period). Formal comparison: two equal-length windows fixed in advance.
+TIMECOURSE_RANGE = (0.0, 0.800)
+BIN_WIDTH = 0.050
+TIME_BINS = [(float(round(a, 3)), float(round(a + BIN_WIDTH, 3)))
+             for a in np.arange(TIMECOURSE_RANGE[0], TIMECOURSE_RANGE[1] - 1e-9, BIN_WIDTH)]
+EARLY_WINDOW = (0.250, 0.525)
+LATE_WINDOW = (0.525, 0.800)
+
+
+def bin_name(start, end):
+    """Column name of the r-CDA mean in one time bin, e.g. rcda_250_300."""
+    return f"rcda_{int(round(start * 1000)):03d}_{int(round(end * 1000)):03d}"
+
+
+FN400_CHANNELS = ["Fz", "F3", "F4"]   # frontal ROI
 FN400_WINDOW = (0.250, 0.500)
 
 RESMEM_SCALE = 0.1                # model units: per 0.1 ResMem
@@ -61,6 +77,15 @@ def compute_trial_measures(D: pd.DataFrame, data: np.ndarray, times: np.ndarray)
         sel = (times >= window[0] - 1e-9) & (times <= window[1] + 1e-9)
         return wave[:, sel].mean(axis=1)
 
+    def half_open_mean(wave, start, end):
+        # [start, end): neighbouring bins and windows never share a sample
+        sel = (times >= start - 1e-9) & (times < end - 1e-9)
+        return wave[:, sel].mean(axis=1)
+
+    if times[-1] < TIMECOURSE_RANGE[1] - 1e-9:
+        raise ValueError(f"Epochs end at {times[-1]} s, before the {TIMECOURSE_RANGE[1]} s "
+                         "end of the time-course analysis.")
+
     rcda_wave = lateralized(*RCDA_CHANNELS)
     fn400_wave = data[:, [ch[c] for c in FN400_CHANNELS]].mean(axis=1)
 
@@ -68,6 +93,13 @@ def compute_trial_measures(D: pd.DataFrame, data: np.ndarray, times: np.ndarray)
     for name, (channels, window) in RCDA_ROBUSTNESS.items():
         D[name] = window_mean(lateralized(*channels), window)
     D["fn400"] = window_mean(fn400_wave, FN400_WINDOW)
+    # Time course and early/late windows come from the same trials and epochs, so the
+    # early-late difference is a paired within-trial score.
+    for start, end in TIME_BINS:
+        D[bin_name(start, end)] = half_open_mean(rcda_wave, start, end)
+    D["rcda_early"] = half_open_mean(rcda_wave, *EARLY_WINDOW)
+    D["rcda_late"] = half_open_mean(rcda_wave, *LATE_WINDOW)
+    D["rcda_delta"] = D["rcda_late"] - D["rcda_early"]
     D["rcda_wave"] = list(rcda_wave)
     D["fn400_wave"] = list(fn400_wave)
     return D
@@ -110,9 +142,11 @@ def prepare_predictors(D: pd.DataFrame):
     # With SumResMem in the model, the OldResMem coefficient = old - new slope
     D["SumResMem"] = D["OldResMem"] + D["NewResMem"]
     # The r-CDA is a difference between the two items, so model it with the old - new
-    # ResMem difference. DiffResMem slope > 0 means a more memorable old image
-    # (or less memorable new image) pulls the lateralization toward the old image;
-    # a nonzero SumResMem slope means the old and new effects are asymmetric.
+    # ResMem difference. The r-CDA is contra - ipsi to the old image in µV, so
+    # attention toward the old image makes it more negative: a DiffResMem slope < 0
+    # means a more memorable old image (or less memorable new image) pulls
+    # lateralization toward the old image. A nonzero SumResMem slope means the old
+    # and new effects are asymmetric.
     D["DiffResMem"] = D["OldResMem"] - D["NewResMem"]
     # Recognition error analysis (2AFC: an error means the new image was chosen).
     # rcda is signed to the old image; flip it on errors to sign it to the chosen image.

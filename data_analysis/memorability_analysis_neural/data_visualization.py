@@ -10,7 +10,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 from memorability_analysis_neural.data_preprocess import (
-    RCDA_CHANNELS, RCDA_WINDOW, FN400_CHANNELS, FN400_WINDOW, RESMEM_SCALE)
+    RCDA_CHANNELS, RCDA_WINDOW, FN400_CHANNELS, FN400_WINDOW, RESMEM_SCALE,
+    EARLY_WINDOW, LATE_WINDOW)
 
 
 def _vcov(model):
@@ -148,8 +149,9 @@ def plot_primary_rcda(models, cat, times, filename="Fig1_primary_rCDA.png"):
     B: model-predicted r-CDA across old-image ResMem, with the ResMem effect.
     C: model-predicted r-CDA across the old-minus-new ResMem difference (drawn
        when the "relative_rcda" model was fitted). The r-CDA is a difference between
-       the two images, so a positive slope means a more memorable old image (or a
-       less memorable new image) pulls lateralization toward the old image.
+       the two images, and attention toward the old image makes it more negative
+       (contra - ipsi, µV), so a negative slope means a more memorable old image (or
+       a less memorable new image) pulls lateralization toward the old image.
     """
     has_rel = "relative_rcda" in models
     fig, axes = plt.subplots(1, 3 if has_rel else 2,
@@ -324,3 +326,67 @@ def plot_secondary_fn400(models, cat, times, filename="Fig2_secondary_FN400.png"
     fig.savefig(filename, dpi=300, bbox_inches="tight")
     plt.show()
     return fig, (a, b)
+
+
+def plot_time_course(course, models=None, filename="Fig5_time_course.png"):
+    """Exploratory time course of the ResMem -> r-CDA association (50 ms bins).
+
+    A: old-image ResMem slope (average across the two roles) in each bin.
+    B: OldResMem x Role (slope for old image = target minus old image = distractor).
+    Error bars are pointwise 95% CIs, not corrected for the 16 bins. Filled markers
+    have Holm-corrected p < .05 within that coefficient's 16 tests. The bins describe
+    the time course; they cannot date an onset or offset. The formal early vs late
+    test is the change model (text, if `models` is given). The r-CDA is contra - ipsi
+    to the old image, so a negative slope means more negativity toward the old image
+    as ResMem increases.
+    """
+    fig, axes = plt.subplots(2, 1, figsize=(10, 7.5), sharex=True)
+    panels = [("OldResMem", "A. Old-image ResMem slope (average across roles)", "#C0392B"),
+              ("OldResMem:Role", "B. OldResMem × Role (target − distractor slope)", "#2457A7")]
+    change_terms = {"OldResMem": "OldResMem", "OldResMem:Role": "OldResMem:Role"}
+    for ax, (term, title, color) in zip(axes, panels):
+        d = course.loc[course["term"] == term]
+        mid = (d["bin_start_ms"] + d["bin_end_ms"]) / 2
+        ax.axvspan(0, 250, color="0.93", zorder=0)
+        ax.axvspan(RCDA_WINDOW[0] * 1000, RCDA_WINDOW[1] * 1000, color="0.85", zorder=0)
+        ax.axvline(EARLY_WINDOW[1] * 1000, color="0.4", ls="--", lw=1)
+        ax.axhline(0, color="k", lw=0.8)
+        ax.errorbar(mid, d["estimate"], yerr=[d["estimate"] - d["ci_low"],
+                                              d["ci_high"] - d["estimate"]],
+                    fmt="-", color=color, lw=1.2, capsize=3, zorder=2)
+        sig = (d["p_holm"] < 0.05).to_numpy()
+        ax.scatter(mid[~sig], d["estimate"][~sig], s=40, facecolor="white",
+                   edgecolor=color, zorder=3)
+        ax.scatter(mid[sig], d["estimate"][sig], s=40, color=color, zorder=3)
+        ax.set(ylabel="Slope (µV per 0.1 ResMem)", title=title)
+        ax.grid(alpha=0.2)
+        # Headroom above and below the CIs for the region labels and the change text
+        lo, hi = min(d["ci_low"].min(), 0), max(d["ci_high"].max(), 0)
+        span = hi - lo
+        ax.set_ylim(lo - 0.22 * span, hi + 0.25 * span)
+        if models is not None and "change_rcda" in models:
+            ax.text(0.01, 0.04, _effect_text(models["change_rcda"], change_terms[term],
+                                             "Late − early change").replace(
+                "µV per 0.1 ResMem", "µV per 0.1 ResMem (late − early)"),
+                    transform=ax.transAxes, fontsize=8)
+    for ax in axes:
+        tr = ax.get_xaxis_transform()
+        ax.text(125, 0.98, "0–250 ms: exploratory", transform=tr, ha="center", va="top", fontsize=8)
+        ax.text(sum(RCDA_WINDOW) * 500, 0.98, "primary window", transform=tr, ha="center",
+                va="top", fontsize=8)
+        ax.text(EARLY_WINDOW[1] * 1000 + 8, 0.98, "early | late split", transform=tr,
+                ha="left", va="top", fontsize=8)
+    axes[1].set_xlabel("Time from image onset (ms; 50 ms bins)")
+    from matplotlib.lines import Line2D
+    handles = [Line2D([], [], marker="o", ls="", mfc="white", mec="0.3"),
+               Line2D([], [], marker="o", ls="", mfc="0.3", mec="0.3")]
+    fig.legend(handles, ["Not significant after Holm", "Holm-corrected p < .05"],
+               frameon=False, fontsize=8, ncol=2, loc="lower center",
+               bbox_to_anchor=(0.5, 0.03))
+    fig.text(0.5, 0.005, "Error bars: pointwise 95% CIs (uncorrected). Exploratory; "
+             "do not read bins as onset or offset latencies.", fontsize=8, ha="center")
+
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.savefig(filename, dpi=300, bbox_inches="tight")
+    plt.show()
+    return fig, tuple(axes)

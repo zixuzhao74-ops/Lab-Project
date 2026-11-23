@@ -58,9 +58,9 @@ A power analysis estimates how many participants the neural questions need, from
 |---|---|---|---|
 | `load.py` | Paths to `*_allstim.csv`, `*_Hummingbird_*.csv`, `checked.set` and the `.vmrk` file | `load_data()` reads both CSVs. `load_vmrk_codes()` reads the trigger code of every original BrainVision marker. `load_eeg_structure()` reads the EEGLAB epoch and reject fields. `load_epochs()` reads the epoched EEG with MNE | `stim` and `raw` DataFrames, `{marker number: code}`, EEGLAB structure, MNE epochs |
 | `filter.py` | `raw`: `OLDITEM`/`NEWITEM`, `Cate_OLDITEM`/`Cate_NEWITEM`, `TARGET_LOC`/`Cate_TARGET_LOC`, `Cate_CONDITION`, `OLDITEM_CATEGORY`, `CORRECT`/`Cate_CORRECT`; `stim`; EEG structure and markers | `select_main_trials()` keeps main recognition or categorization trials in presentation order and finds the old image's side and role (target or distractor). `match_stimulus_scores()` joins old and new images to their scores (new images: `recognition_new` or `categorization_new`). `epoch_trial_ordinals()` uses each epoch's BrainVision marker number (`bvmknum`) to find which original trial it is, and drops epochs still marked as artifacts. `match_epochs_to_trials()` keeps one trial per clean epoch and raises an error if the EEG markers and behavioral trials do not line up | One row per clean epoch with `old_side`, `old_is_target`, `correct`, `old_ResMem`, `new_ResMem`, `new_FalseResMem`, `old_scene`, `block` |
-| `data_preprocess.py` | Matched trials and clean epochs | `select_epoch_data()` baselines (−200–0 ms) and extracts µV data. `compute_trial_measures()` computes single-trial r-CDA (contralateral − ipsilateral to the old image; PO7/PO8, 250–450 ms; robustness: PO7/PO8, 250–800 ms, the preprint's full window) and FN400 (Fz/F3/F4, 250–500 ms). `select_correct_trials()` keeps correct trials. `prepare_predictors()` centers and scales ResMem (per 0.1) and FalseResMem (per 0.01), centers block, and sum-codes category (indoor = +0.5) and role (target = +0.5) | Adds `rcda`, `rcda_PO_250_800`, `fn400`, waveforms, `OldResMem`, `NewResMem`, `NewFalseResMem`, `OldCategory`, `Role`, `Block`, `SumResMem` |
-| `statistical_models/LMM.py` | `{subject: dict(set, vmrk, behavior, allstim)}` | `build_dataset()` runs load, filter and preprocess for every participant and phase. `fit_neural_models()` fits LMMs (pymer4/lme4, REML, Satterthwaite df) with random intercepts for subject (plus a ResMem slope), old image and new image | Fitted models, fixed-effect tables (CSV) and trial-level data |
-| `data_visualization.py` | Fitted models, categorization trials and the epoch time axis | `plot_primary_rcda()`, `plot_secondary_fn400()`, `plot_role_interaction()` and `plot_recognition_errors()` (see Figures) | PNG figures |
+| `data_preprocess.py` | Matched trials and clean epochs | `select_epoch_data()` baselines (−200–0 ms) and extracts µV data. `compute_trial_measures()` computes single-trial r-CDA (contralateral − ipsilateral to the old image; PO7/PO8, 250–450 ms; robustness: PO7/PO8, 250–800 ms, the preprint's full window) and FN400 (Fz/F3/F4, 250–500 ms). It also computes the time-resolved measures from the same trials: 16 non-overlapping 50 ms bins over 0–800 ms (`rcda_000_050` … `rcda_750_800`) and two equal-length windows fixed in advance, `rcda_early` (250–525 ms) and `rcda_late` (525–800 ms), plus `rcda_delta = rcda_late − rcda_early`. `select_correct_trials()` keeps correct trials. `prepare_predictors()` centers and scales ResMem (per 0.1) and FalseResMem (per 0.01), centers block, and sum-codes category (indoor = +0.5) and role (target = +0.5) | Adds `rcda`, `rcda_PO_250_800`, `rcda_early`, `rcda_late`, `rcda_delta`, the 16 bin columns, `fn400`, waveforms, `OldResMem`, `NewResMem`, `NewFalseResMem`, `OldCategory`, `Role`, `Block`, `SumResMem` |
+| `statistical_models/LMM.py` | `{subject: dict(set, vmrk, behavior, allstim)}` | `build_dataset()` runs load, filter and preprocess for every participant and phase. `fit_neural_models()` fits LMMs (pymer4/lme4, REML, Satterthwaite df) with random intercepts for subject (plus a ResMem slope), old image and new image. `fit_temporal_models()` fits the exploratory time-resolved analysis (early/late window models, the late − early change model and the 16-bin time course) and prints the predictor correlations first. `build_dataset(..., with_all_answered=True)` also returns categorization trials with errors kept, for a correct-only vs all-answered check | Fitted models, fixed-effect tables (CSV) and trial-level data |
+| `data_visualization.py` | Fitted models, categorization trials and the epoch time axis | `plot_primary_rcda()`, `plot_secondary_fn400()`, `plot_role_interaction()`, `plot_recognition_errors()` and `plot_time_course()` (see Figures) | PNG figures |
 
 **Neural models** (categorization trials unless noted; covariates: new-image FalseResMem, old-image category, block):
 
@@ -71,6 +71,10 @@ A power analysis estimates how many participants the neural questions need, from
 | Secondary (test) | `fn400 ~ OldResMem + SumResMem + ...`: the `OldResMem` coefficient is the old − new slope difference |
 | Positive control | `rcda ~ OldResMem + NewFalseResMem + OldCategory + Block + random effects` (recognition) |
 | Robustness | Primary model with the preprint's full window, PO7/PO8 250–800 ms (`rcda_PO_250_800`) |
+| Time course (exploratory) | `rcda_<bin> ~ OldResMem * Role + NewResMem + NewFalseResMem + OldCategory + Block + random effects`, fitted separately in each of the 16 bins (0–800 ms, 50 ms). `OldResMem` is the average slope across roles (Role is sum-coded); `OldResMem:Role` is the target − distractor difference. Holm correction within each coefficient (16 tests) and, separately, across all 32 |
+| Early vs late change (exploratory) | `rcda_delta ~ OldResMem * Role + NewResMem + NewFalseResMem + OldCategory + Block + random effects`, where `rcda_delta` = r-CDA 525–800 ms − 250–525 ms. `OldResMem` tests whether the average slope changes between windows; `OldResMem:Role` tests whether that change differs by role. The windows are fixed in advance. A non-significant change is not evidence that the association stayed constant |
+
+The time-resolved analysis is secondary and exploratory. The primary window stays 250–450 ms. The bins describe the time course and should not be used to date an onset or offset; the formal temporal test is the change model. Per-bin confidence intervals are pointwise. Check the correlations among `OldResMem`, `NewResMem` and `NewFalseResMem` before interpreting the coefficients. Not yet implemented: reaction-time diagnostics for response-related activity in late bins (the trial table does not carry RT) and the prestimulus drift check.
 
 ### Power analysis (`memorability_analysis_power/`)
 
@@ -100,18 +104,19 @@ Both behavioral figures are made in `memorability_analysis_behavioral/data_visua
    - Gray ticks (rug), labeled in the legend: each tick is one raw trial placed at its old image's ResMem score. Ticks along the top ("Correct trials") are correct responses (y = 1), and ticks along the bottom ("Incorrect trials") are incorrect responses (y = 0). Where the top ticks are denser than the bottom ticks, accuracy is higher, which is what the fitted curve summarizes.
    - Text box: effect of ResMem as log-odds (β), odds ratio per 0.1 ResMem, 95% CI and p. The foil FalseResMem and block are held at their means, and scene category is averaged.
 
-The neural figures are made in `memorability_analysis_neural/data_visualization.py` from the fitted LMMs. Figures 1 and 2 use the correct categorization trials; Figure 4 uses all answered recognition trials. ERP amplitude axes are plotted negative up.
+The neural figures are made in `memorability_analysis_neural/data_visualization.py` from the fitted LMMs. Figures 1 and 2 use the correct categorization trials; Figure 4 uses all answered recognition trials. Figure 5 uses the per-bin coefficient table. ERP amplitude axes are plotted negative up.
 
 3. **Primary question** (`Fig1_primary_rCDA.png`).
    - Panel A: grand-average r-CDA (PO7/PO8, contralateral − ipsilateral to the old image) over time, separately for trials where the old image was the target or the distractor. Lines are averaged within participant first, then across participants (band: ± SEM across participants). The gray area is the analysis window (250–450 ms).
    - Panel B: model-predicted mean r-CDA across old-image ResMem (line, 95% CI band), with observed means in equal-count ResMem bins (± SEM). Text: ResMem effect (b per 0.1 ResMem, 95% CI, p). Other predictors are held at 0 (their mean, or averaged over category and role).
-   - Panel C (drawn when the `relative_rcda` model was fitted): model-predicted r-CDA across the old-minus-new ResMem difference, with the difference slope and the sum (asymmetry) term. The r-CDA is a difference between the two images, so a positive slope means a more memorable old image, or a less memorable new image, pulls lateralization toward the old image.
+   - Panel C (drawn when the `relative_rcda` model was fitted): model-predicted r-CDA across the old-minus-new ResMem difference, with the difference slope and the sum (asymmetry) term. The r-CDA is a difference between the two images, and attention toward the old image makes it more negative (contra − ipsi, µV), so a negative slope means a more memorable old image, or a less memorable new image, pulls lateralization toward the old image.
 4. **Secondary question** (`Fig2_secondary_FN400.png`).
    - Panel A: grand-average frontal ERP (Fz/F3/F4) for the lowest and highest thirds of old-image ResMem. This split is descriptive only; the model uses continuous ResMem. The gray area is the FN400 window (250–500 ms).
    - Panel B: model-predicted FN400 across old-image ResMem and across new-image ResMem (two lines, 95% CI bands), with observed bin means. Text: old slope, new slope and the old − new contrast (b, 95% CI, p).
 
 5. **Exploratory: role interaction** (`Fig3_role_interaction.png`, `plot_role_interaction()`). Model-predicted r-CDA across old-minus-new ResMem separately for trials where the old image was the target or the distractor, with the simple slope for each role and the interaction. Same-sign slopes in both roles point to goal-independent capture; a slope in one role only points to goal-gated selection.
 6. **Exploratory: recognition errors** (`Fig4_recognition_errors.png`, `plot_recognition_errors()`). Panel A: grand-average r-CDA signed to the chosen image for correct and error recognition trials (a large error r-CDA is expected if familiarity drives orienting, a small one if errors are guesses). Panel B: model-predicted chosen-signed r-CDA across old-image ResMem, for correct and error trials, with simple slopes and the interaction.
+7. **Exploratory: time course** (`Fig5_time_course.png`, `plot_time_course()`). Panel A: old-image ResMem slope (average across roles) in each 50 ms bin. Panel B: `OldResMem × Role` (target − distractor slope). Error bars are pointwise 95% CIs; filled markers have Holm-corrected p < .05 within that coefficient's 16 tests. Shading marks the exploratory 0–250 ms period and the primary window (250–450 ms), and a dashed line marks the early | late split (525 ms). The text gives the late − early change estimate from the change model.
 
 The power figure is made in `memorability_analysis_power/power_simulation.py`.
 
@@ -168,7 +173,7 @@ Lab Data Collection/
 │   │   ├── data_visualization.py
 │   │   └── statistical_models/
 │   │       ├── __init__.py
-│   │       └── LMM.py                 # r-CDA and FN400 linear mixed models
+│   │       └── LMM.py                 # r-CDA, FN400 and time-resolved r-CDA linear mixed models
 │   └── memorability_analysis_power/        # sample-size planning
 │       ├── __init__.py
 │       └── power_simulation.py        # analytic and simulated power for the ResMem slope
@@ -226,7 +231,7 @@ result, table, D = GLLM.fit_recognition_glmm(d)
 fig, ax = dv.plot_resmem_glmm(result, D, filename="ResMem_Recognition_GLMM.png")
 ```
 
-Cell 3 runs the neural analysis (LMMs and both figures):
+Cell 3 runs the neural analysis (primary, secondary and control LMMs and their figures). The extra `with_all_answered=True` returns the all-answered categorization trials that Cell 3b uses:
 
 ```python
 from pathlib import Path
@@ -243,13 +248,25 @@ subject_files = {
                 allstim=P / "Q55/Q55_allstim.csv"),
 }
 
-cat, rec, times = LMM.build_dataset(subject_files)
+cat, rec, times, cat_all = LMM.build_dataset(subject_files, with_all_answered=True)
 models = LMM.fit_neural_models(cat, rec, random_slope=True, out_dir="Neural_results")
 fig1, _ = ndv.plot_primary_rcda(models, cat, times, filename="Fig1_primary_rCDA.png")
 fig3, _ = ndv.plot_role_interaction(models, cat, filename="Fig3_role_interaction.png")
 fig4, _ = ndv.plot_recognition_errors(models, rec, times, filename="Fig4_recognition_errors.png")
 fig2, _ = ndv.plot_secondary_fn400(models, cat, times, filename="Fig2_secondary_FN400.png")
 ```
+
+Cell 3b runs the exploratory time-resolved analysis. It needs `cat` and `cat_all` from Cell 3. It fits the early (250–525 ms) and late (525–800 ms) window models, the late − early change model (plus the same model on all answered trials) and one model per 50 ms bin, so it takes noticeably longer than Cell 3:
+
+```python
+temporal, course = LMM.fit_temporal_models(cat, cat_all, random_slope=True, out_dir="Neural_results")
+fig5, _ = ndv.plot_time_course(course, temporal, filename="Fig5_time_course.png")
+
+temporal["change_rcda"].coefs            # OldResMem and OldResMem:Role = change in slope (late - early)
+course[course["term"] == "OldResMem"]    # per-bin estimates, pointwise CIs, p, p_holm (within term), p_holm_all
+```
+
+The printout starts with the predictor correlations (check `OldResMem` vs `NewResMem` before reading the coefficients). Results are saved to `Neural_results/` (`time_course_coefficients.csv` and one `*_fixed_effects.csv` per window/change model). If the notebook kernel was started before the code was updated, restart it (or run `%load_ext autoreload` then `%autoreload 2`) so it picks up the new functions and the changed `build_dataset` return values.
 
 Cell 4 runs the power analysis (after Cell 3, which provides `cat` and `models`):
 

@@ -1,12 +1,12 @@
 # Handoff: EEG / eye-tracking artifact rejection (Q54–Q59)
 
-Last updated: 2026-11-20. This is a working log of the EEG preprocessing and artifact-rejection review, plus what is still to do. It complements `README.md`, which describes the analysis package. Preprocessing happens outside this package (see "Where things live").
+Last updated: 2026-11-22. This is a working log of the EEG preprocessing and artifact-rejection review, plus what is still to do. It complements `README.md`, which describes the analysis package. Preprocessing happens outside this package (see "Where things live").
 
 ## Goal
 
-Produce a `checked.set` (epoched, artifact-rejected) for each participant, to feed the neural analysis (r-CDA at PO7/PO8, and a fronto-central ROI). The automatic rejection script marks too many epochs for some participants, so each `*_unchecked.set` is reviewed and clearly harmless marks are un-rejected before saving `checked.set`.
+Produce a `checked.set` (epoched, artifact-rejected) for each participant, to feed the neural analysis (r-CDA at PO7/PO8, and the FN400 frontal ROI: Fz, F3, F4). The automatic rejection script marks too many epochs for some participants, so each `*_unchecked.set` is reviewed and clearly harmless marks are un-rejected before saving `checked.set`.
 
-**Analysis electrodes:** Fz, FC1, FC2, F3, F4 (fronto-central), PO7, PO8 (parieto-occipital, r-CDA). Cz, CP2, P7 and others are not used. Rejection decisions below are made on these channels plus the gaze channels.
+**Analysis electrodes:** Fz, F3, F4 (frontal, FN400), PO7, PO8 (parieto-occipital, r-CDA). Cz, CP2, P7 and others are not used. The review below was done on Fz, FC1, FC2, F3, F4, PO7, PO8 plus the gaze channels; FC1 and FC2 were later dropped from the FN400 ROI, so they are checked more strictly than needed (harmless, and the decisions below were not redone).
 
 ## Where things live
 
@@ -92,6 +92,16 @@ Epoch numbers are 1-based positions in the unchecked file. These are recommendat
 73, 200-201, 261-262, 288, 420, 475-476, 531, 631, 686, 857, 925, 931, 1056, 1095, 1202, 1237, 1360, 1705, 1850, 1910
 ```
 
+## Neural analysis status (time-resolved r-CDA)
+
+Added 2026-11-22, uncommitted at the time of writing. Full description in `README.md`; code in `data_analysis/memorability_analysis_neural/`.
+
+- **Question (secondary, exploratory):** does the association between old-image ResMem and the r-CDA emerge early, persist, or change across the epoch, and does it differ when the old image is the target vs the distractor? The primary analysis is unchanged (PO7/PO8, 250–450 ms).
+- **Implemented:** 16 non-overlapping 50 ms bins (0–800 ms) and two equal windows fixed in advance (`rcda_early` 250–525 ms, `rcda_late` 525–800 ms, `rcda_delta` = late − early), all from the same epochs. Models: `OldResMem * Role + NewResMem + NewFalseResMem + OldCategory + Block` with the usual random effects, per bin; per window; and on `rcda_delta` (the formal change test, also on all answered trials). Holm correction within each coefficient (16 tests) and across all 32; CIs in Fig 5 are pointwise. Entry points: `LMM.fit_temporal_models()` and `ndv.plot_time_course()`.
+- **Interpretation rules:** bins describe the time course and cannot date an onset or offset. A non-significant change is not evidence that the effect stayed constant. With about 6 participants this is feasibility only.
+- **Not verified:** the LMMs have not been run on the new code. The helper functions (bins, windows, Holm, correlations, Fig 5) were only tested on synthetic data because `pymer4` was not installed where the code was written. First real run should confirm that the `OldResMem:Role` row appears in the coefficient table (the code assumes the pymer4 columns `Estimate`, `SE`, `2.5_ci`, `97.5_ci`, `DF`, `T-stat`, `P-val`).
+- **Link to artifact rejection:** the 0–250 ms bins are the most sensitive to small residual eye movements toward the more salient image, so the gaze exclusions above matter most there. The Q57 un-reject sensitivity check (To do 4) should also be run on the time course, not only the 250–450 ms window.
+
 ## Known issues and caveats
 
 - **`parseeyelink` fails on mixed layouts.** It reads the column layout from the first `SAMPLES` header and silently deletes every sample line with a different column count (EYE-EEG `parseeyelink.m`, lines 86 and 160–165). Q56's `.asc` starts with 60 empty binocular/left-eye blocks and then 2,160 right-eye blocks, so only the empty 14,212 samples were parsed and every epoch was rejected as flatline. Fix: a repaired copy of the `.asc` (setup blocks' sample lines dropped, headers set to the right-eye format). The original was kept as `Q56_..._.asc.orig`. After the fix: 1.74 million samples, 96.6% valid gaze, same 5,322 sync events. `eyeRecorded` needs no change for single-eye files (columns 2 and 3 are read either way).
@@ -120,6 +130,8 @@ Epoch numbers are 1-based positions in the unchecked file. These are recommendat
 6. **Add safeguards to `eegreject.m`:** after `parseeyelink`, warn or stop if the parsed sample count is far below the recording length or valid gaze is under about 80%; warn if the `.asc` mixes eye layouts. Fix the line 303 `strcmp`.
 7. **Put `eegreject.m` and the review scripts in this repo.** The review used throwaway Python scripts (loading `.set`/`.fdt`, recomputing tests, building lists) that were not saved; turn them into a documented script so the lists can be regenerated.
 8. **Back up repaired inputs** (the Q56 repaired `.asc`) alongside the originals.
+9. **Run the time-resolved analysis on real data** (README Cell 3b) once `checked.set` exists for enough participants, and check the predictor correlations (`OldResMem` vs `NewResMem`) it prints first.
+10. **Time-resolved checks not yet implemented:** (a) reaction-time diagnostics for response-related activity in late bins (the neural trial table does not carry RT; add it from the behavioral CSV, plot late-bin amplitude by RT tertile, run a pre-response sensitivity analysis; do not use RT as a covariate); (b) a prestimulus drift check (the −200 to 0 ms baseline is forced to zero per trial, so test the two baseline halves against each other, not the whole baseline against zero).
 
 ## Open questions for the lab or mentor
 
