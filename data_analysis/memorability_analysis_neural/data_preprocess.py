@@ -15,13 +15,14 @@ RCDA_ROBUSTNESS = {"rcda_PO_250_800": (("PO7", "PO8"), (0.250, 0.800))}
 
 # Secondary time-resolved analysis (exploratory; the primary window above is unchanged).
 # Descriptive time course: 50 ms bins over 0-800 ms (0-250 ms exploratory early period,
-# 250-800 ms r-CDA period). Formal comparison: two equal-length windows fixed in advance.
+# 250-800 ms r-CDA period). Formal comparison: two windows fixed in advance, split at
+# 450 ms because find-old and find-new r-CDA diverge at ~430-460 ms (Utochkin & Vogel, 2026).
 TIMECOURSE_RANGE = (0.0, 0.800)
 BIN_WIDTH = 0.050
 TIME_BINS = [(float(round(a, 3)), float(round(a + BIN_WIDTH, 3)))
              for a in np.arange(TIMECOURSE_RANGE[0], TIMECOURSE_RANGE[1] - 1e-9, BIN_WIDTH)]
-EARLY_WINDOW = (0.250, 0.525)
-LATE_WINDOW = (0.525, 0.800)
+EARLY_WINDOW = (0.250, 0.450)   # = RCDA_WINDOW: familiarity-dominated, before goal divergence
+LATE_WINDOW = (0.450, 0.800)
 
 
 def bin_name(start, end):
@@ -138,6 +139,12 @@ def prepare_predictors(D: pd.DataFrame):
         raise ValueError(f"Unexpected old_scene values: {scene.unique()}")
     D["OldCategory"] = np.where(scene == "indoor", 0.5, -0.5)
     D["Role"] = np.where(D["old_is_target"], 0.5, -0.5)
+    # Reference-coded copies of Role. In `OldResMem * RoleT` (target = 1, distractor = 0)
+    # the OldResMem coefficient is the slope on distractor trials; in `OldResMem * RoleD`
+    # (distractor = 1, target = 0) it is the slope on target trials. lme4 then gives the
+    # simple slope's SE, df and p directly.
+    D["RoleT"] = D["Role"] + 0.5
+    D["RoleD"] = 0.5 - D["Role"]
     D["Block"] = D["block"] - D["block"].mean()
     # With SumResMem in the model, the OldResMem coefficient = old - new slope
     D["SumResMem"] = D["OldResMem"] + D["NewResMem"]

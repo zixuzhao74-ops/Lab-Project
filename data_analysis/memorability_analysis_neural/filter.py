@@ -105,14 +105,25 @@ def match_stimulus_scores(trials: pd.DataFrame, stim: pd.DataFrame, phase: str):
                     "new_FalseResMem", "old_scene"]]
 
 
-def epoch_trial_ordinals(eeg: dict, vmrk_codes: dict, code: int):
+def epoch_trial_ordinals(eeg: dict, vmrk_codes: dict, code: int, unrecorded=()):
     """Find, for every epoch, its position (0, 1, 2, ...) among all `code`
     markers of the original recording, using the BrainVision marker number
     (bvmknum) kept by EEGLAB/ERPLAB. Epochs not time-locked to `code`, or
     still marked as artifacts, get NaN.
+
+    unrecorded: 0-based positions of behavioral trials that have no EEG marker
+    (for example, trials run while the EEG recording was stopped). The k-th
+    marker is then mapped to the k-th behavioral trial that was recorded, and
+    the returned marker count includes the unrecorded trials, so it still
+    equals the number of behavioral trials.
     """
     code_markers = sorted(mk for mk, c in vmrk_codes.items() if c == code)
-    ordinal_of = {mk: i for i, mk in enumerate(code_markers)}
+    skip = set(int(u) for u in unrecorded)
+    n_total = len(code_markers) + len(skip)
+    if skip and not skip <= set(range(n_total)):
+        raise ValueError("`unrecorded` has trial positions outside the session.")
+    recorded = [i for i in range(n_total) if i not in skip]
+    ordinal_of = {mk: recorded[i] for i, mk in enumerate(code_markers)}
 
     epoch = eeg["epoch"]
     if "eventbvmknum" not in epoch:
@@ -147,7 +158,7 @@ def epoch_trial_ordinals(eeg: dict, vmrk_codes: dict, code: int):
 
     if still_marked:
         print(f"Epochs still marked as artifacts (dropped): {still_marked}")
-    return np.asarray(ordinals, float), len(code_markers)
+    return np.asarray(ordinals, float), n_total
 
 
 def match_epochs_to_trials(trials: pd.DataFrame, ordinals: np.ndarray,
