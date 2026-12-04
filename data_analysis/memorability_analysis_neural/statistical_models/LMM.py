@@ -1,9 +1,8 @@
 """Linear mixed-effects models (lme4 via pymer4) for the neural questions:
 primary: old-image ResMem -> r-CDA during categorization;
-secondary: old- vs new-image ResMem -> FN400 during categorization;
 secondary (time course): how the ResMem -> r-CDA association and its Role interaction
 change across the epoch (50 ms bins, and a prespecified early vs late comparison);
-control: old-image ResMem -> r-CDA during recognition.
+exploratory: old- vs new-image ResMem -> FN400 during categorization.
 """
 
 import re
@@ -18,7 +17,7 @@ from memorability_analysis_neural.filter import (
     ONSET_CODE, select_main_trials, match_stimulus_scores,
     epoch_trial_ordinals, match_epochs_to_trials)
 from memorability_analysis_neural.data_preprocess import (
-    RCDA_ROBUSTNESS, TIME_BINS, bin_name,
+    TIME_BINS, bin_name,
     select_epoch_data, compute_trial_measures,
     select_correct_trials, select_answered_trials, prepare_predictors)
 
@@ -120,17 +119,15 @@ def fit_lmm(formula, D, label, quiet=False):
 
 
 def fit_neural_models(cat, rec, random_slope=True, out_dir=None):
-    """Fit the primary, secondary, control and robustness models.
+    """Fit the primary, secondary and exploratory (FN400) models.
 
     Primary:   rcda ~ OldResMem + NewResMem + covariates + Role   (categorization)
     Secondary (r-CDA, prespecified; each tested at the unadjusted alpha):
                Old ResMem slope on distractor trials, Old ResMem x Role interaction,
                Old ResMem slope on target trials (descriptive)
-    Secondary: fn400 ~ OldResMem + NewResMem + ...        (separate slopes)
-               fn400 ~ OldResMem + SumResMem + ...        (OldResMem = old - new)
-    Control:   rcda ~ OldResMem + covariates              (recognition)
-    Relative:  rcda ~ DiffResMem + SumResMem + ...        (categorization)
-    Exploratory: DiffResMem x Role; recognition errors (chosen-signed r-CDA)
+    Exploratory: fn400 ~ OldResMem + NewResMem + ...      (separate slopes)
+                 fn400 ~ OldResMem + SumResMem + ...      (OldResMem = old - new)
+    The time-resolved analysis is in fit_temporal_models().
     """
     if cat["subject"].nunique() < 5:
         print("\nNOTE: fewer than 5 participants. Subject random effects cannot be "
@@ -153,36 +150,13 @@ def fit_neural_models(cat, rec, random_slope=True, out_dir=None):
         "secondary_rcda_target_slope": fit_lmm(
             "rcda ~ OldResMem * RoleD + NewResMem" + COVARIATES + RE, cat,
             "Descriptive: old ResMem slope on target trials (OldResMem term)"),
-        "secondary_fn400_slopes": fit_lmm(
+        "exploratory_fn400_slopes": fit_lmm(
             "fn400 ~ OldResMem + NewResMem" + COVARIATES + " + Role" + RE, cat,
-            "Secondary: FN400 old and new slopes"),
-        "secondary_fn400_contrast": fit_lmm(
+            "Exploratory: FN400 old and new slopes"),
+        "exploratory_fn400_contrast": fit_lmm(
             "fn400 ~ OldResMem + SumResMem" + COVARIATES + " + Role" + RE, cat,
-            "Secondary: FN400 old - new contrast (OldResMem term)"),
+            "Exploratory: FN400 old - new contrast (OldResMem term)"),
     }
-    # Recognition keeps errors, so the control model gets Correct as a covariate and
-    # is refit on correct trials only to match the earlier version.
-    models["control_recognition_rcda"] = fit_lmm(
-        "rcda ~ OldResMem + Correct" + COVARIATES + RE, rec,
-        "Control: r-CDA ~ old ResMem (recognition, all answered trials)")
-    models["control_recognition_rcda_correct_only"] = fit_lmm(
-        "rcda ~ OldResMem" + COVARIATES + RE, rec[rec["correct"]],
-        "Control: r-CDA ~ old ResMem (recognition, correct trials only)")
-    models["recognition_chosen_rcda"] = fit_lmm(
-        "rcda_chosen ~ OldResMem * Correct" + COVARIATES + RE, rec,
-        "Exploratory: chosen-signed r-CDA, correct vs error (recognition)")
-    # Relative (old - new) ResMem and its interaction with Role (categorization)
-    models["relative_rcda"] = fit_lmm(
-        "rcda ~ DiffResMem + SumResMem" + COVARIATES + " + Role" + RE, cat,
-        "Relative: r-CDA ~ old-minus-new ResMem (categorization)")
-    models["role_interaction_rcda"] = fit_lmm(
-        "rcda ~ DiffResMem * Role + SumResMem" + COVARIATES + RE, cat,
-        "Exploratory: r-CDA ~ ResMem difference x Role (categorization)")
-    for name in RCDA_ROBUSTNESS:
-        models[f"robust_{name}"] = fit_lmm(
-            f"{name} ~ " + RCDA_PRIMARY + RE, cat,
-            f"Robustness: {name}")
-
     role_table = role_secondary_table(models)
     print("\nPRESPECIFIED SECONDARY r-CDA TESTS (unadjusted p; units: µV per 0.1 ResMem)")
     print(role_table.round(4).to_string())
@@ -219,20 +193,6 @@ def role_secondary_table(models):
     return pd.DataFrame(rows).T
 
 
-def holm_adjust(p):
-    """Holm step-down adjusted p-values (NaNs are ignored and stay NaN).
-    """
-    p = np.asarray(p, dtype=float)
-    out = np.full_like(p, np.nan)
-    ok = np.flatnonzero(~np.isnan(p))
-    order = ok[np.argsort(p[ok])]
-    running = 0.0
-    for rank, i in enumerate(order):
-        running = max(running, (len(order) - rank) * p[i])
-        out[i] = min(1.0, running)
-    return out
-
-
 def predictor_correlations(D, columns=("OldResMem", "NewResMem", "NewFalseResMem",
                                        "OldCategory", "Role")):
     """Trial-level correlations among the predictors of the time-course models.
@@ -256,9 +216,9 @@ def fit_time_course(cat, random_slope=True):
     OldResMem:Role is the target - distractor difference in that slope.
 
     Returns one row per bin x coefficient with the estimate, SE, pointwise 95% CI, df, t
-    and p. p_holm is Holm-corrected within each coefficient (16 tests per family);
-    p_holm_all is Holm-corrected across all 32 tests. The CIs are pointwise, not
-    corrected for the 16 bins, and bins must not be used to date an onset or offset.
+    and p. The bins are descriptive: p-values and CIs are pointwise (no multiple-comparison
+    correction), and bins must not be used to date an onset or offset. The formal
+    early-vs-late test is the change model in fit_temporal_models().
     """
     RE = random_effects(random_slope)
     rows = []
@@ -280,9 +240,6 @@ def fit_time_course(cat, random_slope=True):
                 df=c.get("DF", np.nan), t=c.get("T-stat", np.nan), p=c.get("P-val", np.nan)))
         print(f"Fitted bin {label}")
     course = pd.DataFrame(rows)
-    course["p_holm"] = course.groupby("term")["p"].transform(
-        lambda x: pd.Series(holm_adjust(x.to_numpy()), index=x.index))
-    course["p_holm_all"] = holm_adjust(course["p"].to_numpy())
     print("\nTIME COURSE (OldResMem and OldResMem x Role per 50 ms bin)")
     print(course.round(4).to_string(index=False))
     return course

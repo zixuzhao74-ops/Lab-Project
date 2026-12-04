@@ -10,8 +10,6 @@ BASELINE = (-0.2, 0.0)
 # r-CDA: contralateral minus ipsilateral to the OLD image
 RCDA_CHANNELS = ("PO7", "PO8")    # (left, right): thesis ROI (as in Utochkin & Vogel)
 RCDA_WINDOW = (0.250, 0.450)      # thesis primary window
-# Preprint full window (Utochkin & Vogel), reported as a robustness check
-RCDA_ROBUSTNESS = {"rcda_PO_250_800": (("PO7", "PO8"), (0.250, 0.800))}
 
 # Secondary time-resolved analysis (exploratory; the primary window above is unchanged).
 # Descriptive time course: 50 ms bins over 0-800 ms (0-250 ms exploratory early period,
@@ -38,7 +36,6 @@ FALSEMEM_SCALE = 0.01             # model units: per 0.01 FalseResMem
 
 NEEDED_CHANNELS = list(dict.fromkeys(
     [*RCDA_CHANNELS,
-     *[ch for chs, _ in RCDA_ROBUSTNESS.values() for ch in chs],
      *FN400_CHANNELS]))
 
 
@@ -91,8 +88,6 @@ def compute_trial_measures(D: pd.DataFrame, data: np.ndarray, times: np.ndarray)
     fn400_wave = data[:, [ch[c] for c in FN400_CHANNELS]].mean(axis=1)
 
     D["rcda"] = window_mean(rcda_wave, RCDA_WINDOW)
-    for name, (channels, window) in RCDA_ROBUSTNESS.items():
-        D[name] = window_mean(lateralized(*channels), window)
     D["fn400"] = window_mean(fn400_wave, FN400_WINDOW)
     # Time course and early/late windows come from the same trials and epochs, so the
     # early-late difference is a paired within-trial score.
@@ -155,11 +150,4 @@ def prepare_predictors(D: pd.DataFrame):
     # lateralization toward the old image. A nonzero SumResMem slope means the old
     # and new effects are asymmetric.
     D["DiffResMem"] = D["OldResMem"] - D["NewResMem"]
-    # Recognition error analysis (2AFC: an error means the new image was chosen).
-    # rcda is signed to the old image; flip it on errors to sign it to the chosen image.
-    D["Correct"] = np.where(D["correct"], 0.5, -0.5)
-    chosen_sign = np.where(D["correct"], 1.0, -1.0)
-    D["rcda_chosen"] = D["rcda"] * chosen_sign
-    for name in RCDA_ROBUSTNESS:
-        D[f"{name}_chosen"] = D[name] * chosen_sign
     return D

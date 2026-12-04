@@ -202,139 +202,12 @@ def plot_primary_rcda(models, cat, times, filename="Fig1_primary_rCDA.png"):
     return fig, tuple(axes)
 
 
-def plot_role_interaction(models, cat, filename="Fig3_role_interaction.png"):
-    """Exploratory figure for the old − new ResMem x Role model.
-
-    Model-predicted r-CDA across the old-minus-new ResMem difference, separately
-    for trials where the old image is the categorization target and where it is the
-    distractor, with the simple slope for each role. Because the r-CDA is signed to
-    the old image, the two roles have opposite expected mean r-CDA. If memorability
-    captures attention regardless of the goal, the slopes have the same sign.
-    """
-    m = models["role_interaction_rcda"]
-    D = cat.assign(resmem_diff=cat["old_ResMem"] - cat["new_ResMem"])
-    groups = [("Old image = target", 0.5, "#C0392B", D["Role"] > 0),
-              ("Old image = distractor", -0.5, "#2457A7", D["Role"] < 0)]
-
-    fig, ax = plt.subplots(figsize=(8, 5.5))
-    _plot_interaction_fit(ax, m, D, "resmem_diff", "DiffResMem", "Role", groups, "rcda")
-    ax.axhline(0, color="k", lw=0.8)
-    ax.invert_yaxis()
-    win = f"{int(RCDA_WINDOW[0] * 1000)}–{int(RCDA_WINDOW[1] * 1000)} ms"
-    ax.set(xlabel="Old-image ResMem − new-image ResMem",
-           ylabel=f"Mean r-CDA, {win} (µV; negative up)",
-           title="Old − new ResMem and r-CDA, by old-image role")
-    lines = []
-    for label, value, _, _ in groups:
-        s, lo, hi = _simple_slope(m, "DiffResMem", "Role", value)
-        lines.append(f"{label}: slope = {s:.3f} µV per 0.1, 95% CI [{lo:.3f}, {hi:.3f}]")
-    lines.append(_effect_text(m, "DiffResMem:Role", "Interaction"))
-    ax.text(0.02, 0.03, "\n".join(lines), transform=ax.transAxes, fontsize=8.5)
-    ax.legend(frameon=False, fontsize=8, loc="upper right")
-    ax.grid(alpha=0.2)
-
-    fig.tight_layout()
-    fig.savefig(filename, dpi=300, bbox_inches="tight")
-    plt.show()
-    return fig, ax
-
-
-def plot_recognition_errors(models, rec, times, filename="Fig4_recognition_errors.png"):
-    """Exploratory figure for recognition errors (chosen-image-signed r-CDA).
-
-    A: grand-average r-CDA signed to the chosen image, for correct vs error trials.
-       Under a familiarity account, errors look confident (a large r-CDA toward the
-       chosen foil); under a tag account most errors are guesses (a small r-CDA).
-    B: model-predicted chosen-signed r-CDA across old-image ResMem, for correct and
-       error trials.
-    """
-    fig, (a, b) = plt.subplots(1, 2, figsize=(14, 5.5))
-
-    sign = np.where(rec["correct"], 1.0, -1.0)
-    D = rec.assign(
-        outcome=np.where(rec["correct"], "Correct (chose old)", "Error (chose new)"),
-        rcda_chosen_wave=[w * s for w, s in zip(rec["rcda_wave"], sign)])
-    _plot_waves(a, times, _subject_average_waves(D, "rcda_chosen_wave", "outcome"),
-                RCDA_WINDOW,
-                {"Correct (chose old)": "#C0392B", "Error (chose new)": "#2457A7"},
-                f"r-CDA, {RCDA_CHANNELS[0]}/{RCDA_CHANNELS[1]} "
-                "(µV; contra − ipsi to chosen image)",
-                "A. Chosen-locked r-CDA during recognition")
-
-    m = models["recognition_chosen_rcda"]
-    groups = [("Correct", 0.5, "#C0392B", D["correct"]),
-              ("Error", -0.5, "#2457A7", ~D["correct"])]
-    _plot_interaction_fit(b, m, D, "old_ResMem", "OldResMem", "Correct", groups,
-                          "rcda_chosen")
-    b.axhline(0, color="k", lw=0.8)
-    b.invert_yaxis()
-    win = f"{int(RCDA_WINDOW[0] * 1000)}–{int(RCDA_WINDOW[1] * 1000)} ms"
-    b.set(xlabel="Old-image ResMem",
-          ylabel=f"Mean chosen-signed r-CDA, {win} (µV; negative up)",
-          title="B. Old-image memorability and r-CDA, correct vs error")
-    lines = []
-    for label, value, _, _ in groups:
-        s, lo, hi = _simple_slope(m, "OldResMem", "Correct", value)
-        lines.append(f"{label}: slope = {s:.3f} µV per 0.1, 95% CI [{lo:.3f}, {hi:.3f}]")
-    lines.append(_effect_text(m, "OldResMem:Correct", "Interaction"))
-    b.text(0.02, 0.03, "\n".join(lines), transform=b.transAxes, fontsize=8.5)
-    b.legend(frameon=False, fontsize=8, loc="upper right")
-    b.grid(alpha=0.2)
-
-    fig.tight_layout()
-    fig.savefig(filename, dpi=300, bbox_inches="tight")
-    plt.show()
-    return fig, (a, b)
-
-
-def plot_secondary_fn400(models, cat, times, filename="Fig2_secondary_FN400.png"):
-    """Figure for the secondary question.
-
-    A: grand-average FN400 for low vs high old-image ResMem (descriptive tertiles).
-    B: model-predicted FN400 across old- and new-image ResMem, with both slopes
-       and the old - new contrast.
-    """
-    fig, (a, b) = plt.subplots(1, 2, figsize=(14, 5.5))
-
-    D = cat.copy()
-    D["ResMem_group"] = pd.qcut(
-        D["old_ResMem"], 3,
-        labels=["Low old-image ResMem", "Middle", "High old-image ResMem"]).astype(str)
-    D = D.loc[D["ResMem_group"] != "Middle"]
-    _plot_waves(a, times, _subject_average_waves(D, "fn400_wave", "ResMem_group"),
-                FN400_WINDOW,
-                {"Low old-image ResMem": "#7F8C8D", "High old-image ResMem": "#8E44AD"},
-                f"Frontal ERP, {'/'.join(FN400_CHANNELS)} (µV)",
-                "A. FN400 by old-image ResMem (descriptive tertiles)")
-
-    m = models["secondary_fn400_slopes"]
-    _plot_fit(b, m, cat, "old_ResMem", "OldResMem", "fn400", "#8E44AD", "Old image")
-    _plot_fit(b, m, cat, "new_ResMem", "NewResMem", "fn400", "#E67E22", "New image")
-    b.invert_yaxis()
-    win = f"{int(FN400_WINDOW[0] * 1000)}–{int(FN400_WINDOW[1] * 1000)} ms"
-    b.set(xlabel="Image ResMem", ylabel=f"Mean FN400, {win} (µV; negative up)",
-          title="B. Old- vs new-image memorability and FN400")
-    text = "\n".join([
-        _effect_text(m, "OldResMem", "Old slope"),
-        _effect_text(m, "NewResMem", "New slope"),
-        _effect_text(models["secondary_fn400_contrast"], "OldResMem", "Old − new")])
-    b.text(0.02, 0.03, text, transform=b.transAxes, fontsize=8.5)
-    b.legend(frameon=False, fontsize=8, loc="upper right")
-    b.grid(alpha=0.2)
-
-    fig.tight_layout()
-    fig.savefig(filename, dpi=300, bbox_inches="tight")
-    plt.show()
-    return fig, (a, b)
-
-
 def plot_time_course(course, models=None, filename="Fig5_time_course.png"):
     """Exploratory time course of the ResMem -> r-CDA association (50 ms bins).
 
     A: old-image ResMem slope (average across the two roles) in each bin.
     B: OldResMem x Role (slope for old image = target minus old image = distractor).
-    Error bars are pointwise 95% CIs, not corrected for the 16 bins. Filled markers
-    have Holm-corrected p < .05 within that coefficient's 16 tests. The bins describe
+    Error bars are pointwise 95% CIs, not corrected for the 16 bins. The bins describe
     the time course; they cannot date an onset or offset. The formal early vs late
     test is the change model (text, if `models` is given). The r-CDA is contra - ipsi
     to the old image, so a negative slope means more negativity toward the old image
@@ -354,10 +227,7 @@ def plot_time_course(course, models=None, filename="Fig5_time_course.png"):
         ax.errorbar(mid, d["estimate"], yerr=[d["estimate"] - d["ci_low"],
                                               d["ci_high"] - d["estimate"]],
                     fmt="-", color=color, lw=1.2, capsize=3, zorder=2)
-        sig = (d["p_holm"] < 0.05).to_numpy()
-        ax.scatter(mid[~sig], d["estimate"][~sig], s=40, facecolor="white",
-                   edgecolor=color, zorder=3)
-        ax.scatter(mid[sig], d["estimate"][sig], s=40, color=color, zorder=3)
+        ax.scatter(mid, d["estimate"], s=40, color=color, zorder=3)
         ax.set(ylabel="Slope (µV per 0.1 ResMem)", title=title)
         ax.grid(alpha=0.2)
         # Headroom above and below the CIs for the region labels and the change text
@@ -377,16 +247,10 @@ def plot_time_course(course, models=None, filename="Fig5_time_course.png"):
         ax.text(EARLY_WINDOW[1] * 1000 + 8, 0.98, "early | late split", transform=tr,
                 ha="left", va="top", fontsize=8)
     axes[1].set_xlabel("Time from image onset (ms; 50 ms bins)")
-    from matplotlib.lines import Line2D
-    handles = [Line2D([], [], marker="o", ls="", mfc="white", mec="0.3"),
-               Line2D([], [], marker="o", ls="", mfc="0.3", mec="0.3")]
-    fig.legend(handles, ["Not significant after Holm", "Holm-corrected p < .05"],
-               frameon=False, fontsize=8, ncol=2, loc="lower center",
-               bbox_to_anchor=(0.5, 0.03))
     fig.text(0.5, 0.005, "Error bars: pointwise 95% CIs (uncorrected). Exploratory; "
              "do not read bins as onset or offset latencies.", fontsize=8, ha="center")
 
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
     fig.savefig(filename, dpi=300, bbox_inches="tight")
     plt.show()
     return fig, tuple(axes)
