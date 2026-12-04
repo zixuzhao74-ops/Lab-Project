@@ -1,5 +1,5 @@
-"""Visualize the neural results: r-CDA (primary question) and FN400 (secondary
-question) waveforms and the mixed-model predictions of each from ResMem
+"""Visualize the neural results: r-CDA (primary and role-interaction questions), the
+time course, and FN400 (exploratory) waveforms and the mixed-model predictions of each from ResMem
 
 Install packages once (recommended terminal command):
     pip install pandas numpy matplotlib
@@ -200,6 +200,92 @@ def plot_primary_rcda(models, cat, times, filename="Fig1_primary_rCDA.png"):
     fig.savefig(filename, dpi=300, bbox_inches="tight")
     plt.show()
     return fig, tuple(axes)
+
+
+def plot_secondary_fn400(models, cat, times, filename="Fig2_secondary_FN400.png"):
+    """Exploratory figure: do memorability effects on the FN400 differ for old and new images?
+
+    A: grand-average FN400 for low vs high old-image ResMem (descriptive tertiles).
+    B: model-predicted FN400 across old- and new-image ResMem, with both slopes
+       and the old - new contrast.
+    """
+    fig, (a, b) = plt.subplots(1, 2, figsize=(14, 5.5))
+
+    D = cat.copy()
+    D["ResMem_group"] = pd.qcut(
+        D["old_ResMem"], 3,
+        labels=["Low old-image ResMem", "Middle", "High old-image ResMem"]).astype(str)
+    D = D.loc[D["ResMem_group"] != "Middle"]
+    _plot_waves(a, times, _subject_average_waves(D, "fn400_wave", "ResMem_group"),
+                FN400_WINDOW,
+                {"Low old-image ResMem": "#7F8C8D", "High old-image ResMem": "#8E44AD"},
+                f"Frontal ERP, {'/'.join(FN400_CHANNELS)} (µV)",
+                "A. FN400 by old-image ResMem (descriptive tertiles)")
+
+    m = models["exploratory_fn400_slopes"]
+    _plot_fit(b, m, cat, "old_ResMem", "OldResMem", "fn400", "#8E44AD", "Old image")
+    _plot_fit(b, m, cat, "new_ResMem", "NewResMem", "fn400", "#E67E22", "New image")
+    b.invert_yaxis()
+    win = f"{int(FN400_WINDOW[0] * 1000)}–{int(FN400_WINDOW[1] * 1000)} ms"
+    b.set(xlabel="Image ResMem", ylabel=f"Mean FN400, {win} (µV; negative up)",
+          title="B. Old- vs new-image memorability and FN400")
+    text = "\n".join([
+        _effect_text(m, "OldResMem", "Old slope"),
+        _effect_text(m, "NewResMem", "New slope"),
+        _effect_text(models["exploratory_fn400_contrast"], "OldResMem", "Old − new")])
+    b.text(0.02, 0.03, text, transform=b.transAxes, fontsize=8.5)
+    b.legend(frameon=False, fontsize=8, loc="upper right")
+    b.grid(alpha=0.2)
+
+    fig.tight_layout()
+    fig.savefig(filename, dpi=300, bbox_inches="tight")
+    plt.show()
+    return fig, (a, b)
+
+
+def plot_role_interaction(models, cat, times, filename="Fig3_role_interaction.png"):
+    """Figure for the secondary Old ResMem x Role question (same layout as Fig 1).
+
+    A: grand-average r-CDA by old-image role (same as Fig 1A).
+    B: model-predicted r-CDA across old-image ResMem, separately for trials where the
+       old image is the categorization target and where it is the distractor, with the
+       simple slope for each role and the interaction (target - distractor).
+       Same-sign slopes point to goal-independent capture; a slope in one role only
+       points to goal-gated selection.
+    """
+    fig, (a, b) = plt.subplots(1, 2, figsize=(14, 5.5))
+    colors = {"Old image = target": "#C0392B", "Old image = distractor": "#2457A7"}
+
+    D = cat.assign(role=np.where(cat["old_is_target"], "Old image = target",
+                                 "Old image = distractor"))
+    _plot_waves(a, times, _subject_average_waves(D, "rcda_wave", "role"), RCDA_WINDOW,
+                colors,
+                f"r-CDA, {RCDA_CHANNELS[0]}/{RCDA_CHANNELS[1]} "
+                "(µV; contra − ipsi to old image)",
+                "A. r-CDA during categorization")
+
+    m = models["secondary_rcda_role_interaction"]
+    groups = [("Old image = target", 0.5, colors["Old image = target"], cat["Role"] > 0),
+              ("Old image = distractor", -0.5, colors["Old image = distractor"], cat["Role"] < 0)]
+    _plot_interaction_fit(b, m, cat, "old_ResMem", "OldResMem", "Role", groups, "rcda")
+    b.axhline(0, color="k", lw=0.8)
+    b.invert_yaxis()
+    win = f"{int(RCDA_WINDOW[0] * 1000)}–{int(RCDA_WINDOW[1] * 1000)} ms"
+    b.set(xlabel="Old-image ResMem", ylabel=f"Mean r-CDA, {win} (µV; negative up)",
+          title="B. Old-image memorability and r-CDA, by role")
+    lines = []
+    for label, value, _, _ in groups:
+        s, lo, hi = _simple_slope(m, "OldResMem", "Role", value)
+        lines.append(f"{label}: slope = {s:.3f} µV per 0.1 ResMem, 95% CI [{lo:.3f}, {hi:.3f}]")
+    lines.append(_effect_text(m, "OldResMem:Role", "Interaction (target − distractor)"))
+    b.text(0.02, 0.03, "\n".join(lines), transform=b.transAxes, fontsize=8.5)
+    b.legend(frameon=False, fontsize=8, loc="upper right")
+    b.grid(alpha=0.2)
+
+    fig.tight_layout()
+    fig.savefig(filename, dpi=300, bbox_inches="tight")
+    plt.show()
+    return fig, (a, b)
 
 
 def plot_time_course(course, models=None, filename="Fig5_time_course.png"):
